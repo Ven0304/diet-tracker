@@ -1799,6 +1799,7 @@ document.addEventListener('click', e => {
   if (e.target.closest('.handle') || e.target.matches('.tap input')) return;
   const b = e.target.closest('[data-action]');
   if (!b || b.disabled) return;
+  if (!sheetCtx && b.closest('#sheet')) return; // 面板正在收起，手快多点的一下不算，免得重复添加
   const fn = actions[b.dataset.action];
   if (!fn) return;
   if (e.target.matches('.tap')) setTimeout(() => fn(b, e)); // 等系统开关震完再更新页面，否则按钮被换掉就不震了
