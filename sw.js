@@ -65,7 +65,7 @@ async function openPage(e){
     }
     return res;
   } catch (err) {
-    return new Response('<meta charset="utf-8"><meta name="viewport" content="width=device-width"><p style="font:17px -apple-system,sans-serif;padding:40px 24px;color:#555">现在无法联网，请联网后再打开一次。</p>',
+    return new Response('<meta charset="utf-8"><meta name="viewport" content="width=device-width"><meta name="color-scheme" content="light dark"><p style="font:17px -apple-system,sans-serif;padding:40px 24px;color:#888">现在无法联网，请联网后再打开一次。</p>',
       {headers: {'Content-Type': 'text/html; charset=utf-8'}});
   }
 }
