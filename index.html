@@ -402,7 +402,7 @@ function defaults(){
     version: 1,
     settings: {kcal: 2450, protein: 160, fat: 70, carbs: null},
     meals: [], weights: [], training: {}, lastExport: null,
-    plan: defaultPlan(), workouts: {},
+    plan: defaultPlan(), planLog: [], workouts: {},
     presets: [
       {id: uid(), name: '燕麦50g + 蛋白粉1勺', type: 'breakfast', kcal: 304, protein: 29, fat: 5.2, carbs: 35.8},
       {id: uid(), name: '蛋白粉1勺', type: 'snack', kcal: 114, protein: 22.5, fat: 1.9, carbs: 1.8},
@@ -421,6 +421,7 @@ function normalize(d){
     presets: Array.isArray(d.presets) ? d.presets.filter(p => p && p.id) : base.presets,
     lastExport: d.lastExport || null,
     plan: d.plan && Array.isArray(d.plan.days) && d.plan.days.length ? d.plan : base.plan,
+    planLog: Array.isArray(d.planLog) ? d.planLog.filter(v => v && v.before && Array.isArray(v.days)) : [],
     workouts: d.workouts && typeof d.workouts === 'object' ? d.workouts : {},
   };
 }
@@ -479,11 +480,27 @@ function avgIn(ws, from, to){
 /* 训练日与训练记录 */
 const DAY_COLORS = ['#007AFF', '#AF52DE', '#FF9500', '#30B0C7', '#FF2D55', '#5856D6'];
 const dayById = id => data.plan.days.find(d => d.id === id);
+// 某一天的训练内容：改过计划的话，用那天当时的旧版本
+function dayOn(date){
+  const id = data.training[date], old = data.planLog.find(v => date < v.before);
+  return (old && old.days.find(d => d.id === id)) || dayById(id);
+}
+// 每次改计划之前调用：留一份旧计划给已经过去的训练用。今天照常用新计划，
+// 除非这次改动会弄丢今天已经做完的组（keepToday）
+function keepPlan(keepToday){
+  const before = keepToday ? addDays(today(), 1) : today(), last = data.planLog[data.planLog.length - 1];
+  const used = Object.keys(data.training).some(d => d < before && (!last || d >= last.before) && dayById(data.training[d]));
+  if (used) data.planLog.push({before, days: JSON.parse(JSON.stringify(data.plan.days))});
+}
+function doneToday(exId){
+  const w = data.workouts[today()], e = w && w.ex[exId];
+  return e ? e.sets.filter(s => s.done).length : 0;
+}
 function dayColor(id){ const i = data.plan.days.findIndex(d => d.id === id); return i < 0 ? C.gray : DAY_COLORS[i % DAY_COLORS.length]; }
 const daySets = day => day.exercises.reduce((a, e) => a + (+e.sets || 0), 0);
 function workoutOf(date, day){ const w = data.workouts[date]; return w && day && w.day === day.id ? w : null; }
 function workoutProgress(date){
-  const day = dayById(data.training[date]);
+  const day = dayOn(date);
   if (!day) return null;
   const w = workoutOf(date, day);
   let done = 0;
@@ -508,17 +525,18 @@ function ensureEx(w, ex){
   while (e.sets.length < ex.sets) e.sets.push({w: null, r: null, done: false});
   return e;
 }
-// 这个动作上一次（早于 date）完成的各组；按动作找不到时按同名动作找
+// 这个动作上一次（早于 date）的各组，保留原来的组号；同一训练日的这个动作从没做过时，才按同名动作找
 function lastPerf(ex, before){
   const dates = Object.keys(data.workouts).filter(d => d < before).sort().reverse();
-  for (const d of dates) {
-    const w = data.workouts[d];
-    if (!w || !w.ex) continue;
-    const e = w.ex[ex.id] || Object.values(w.ex).find(x => x.name === ex.name);
-    if (e && e.sets.some(s => s.done)) return e.sets.filter(s => s.done);
-  }
+  for (const find of [w => w.ex[ex.id], w => Object.values(w.ex).find(x => x.name === ex.name)])
+    for (const d of dates) {
+      const w = data.workouts[d], e = w && w.ex && find(w);
+      if (e && e.sets.some(s => s.done)) return e.sets;
+    }
   return null;
 }
+// 上次第 i 组；那组没做就用它前面最近做过的一组
+function lastSet(sets, i){ return sets.slice(0, i + 1).reverse().find(s => s.done) || sets.find(s => s.done); }
 function perfText(sets){
   const ws = sets.map(s => s.w), sameW = ws.every(w => w === ws[0]);
   const reps = s => s.r != null ? s.r : '?';
@@ -690,7 +708,7 @@ function runCounts(){
 function navTitle(){
   if (ui.tab === 'train') {
     if (ui.planEdit) return '训练计划';
-    const day = dayById(data.training[ui.date]);
+    const day = dayOn(ui.date);
     return day ? `${day.code} · ${day.name}` : '训练';
   }
   if (ui.tab === 'weight') return '体重';
@@ -725,7 +743,7 @@ function rings(vals){
 function vToday(){
   const d = ui.date, t = totals(d), s = data.settings, isT = d === today();
   const title = isT ? '今天' : d === addDays(today(), -1) ? '昨天' : md(d);
-  const tr = dayById(data.training[d]) ? data.training[d] : 'rest';
+  const td = dayOn(d), tr = td ? td.id : 'rest';
   const leg =(key, label, val, target, unit) =>
     `<div><div class="leg-label" style="color:${C[key]}">${label}</div><div class="leg-val num">${countSpan(key, val, key === 'kcal' ? 'k' : '1')}<span class="of">/ ${key === 'kcal' ? fk(target) : f1(target)} ${unit}</span></div></div>`;
 
@@ -767,7 +785,8 @@ function vToday(){
   </div>`;
 
   const prog = workoutProgress(d);
-  const opts = [['rest', '休息']].concat(data.plan.days.map(x => [x.id, data.plan.days.length <= 2 ? `${x.code} ${x.name}` : x.code]));
+  const days = data.plan.days.concat(td && !dayById(td.id) ? td : []); // 这天练的训练日可能后来被删了
+  const opts = [['rest', '休息']].concat(days.map(x => [x.id, days.length <= 2 ? `${x.code} ${x.name}` : x.code]));
   h += `<div class="section-head"><span>训练</span></div>
     <div class="segmented ${prog ? 'mb-s' : 'mb'}" data-seg="train">${opts.map(([id, n]) => `<button class="${tr === id ? 'on' : ''}" data-action="train" data-v="${id}">${esc(n)}</button>`).join('')}</div>`;
   if (prog) {
@@ -804,7 +823,7 @@ function dateNav(){
 /* ---------- 训练 ---------- */
 function vTrain(){
   if (ui.planEdit) return vPlan();
-  const d = ui.date, isT = d === today(), sel = data.training[d], day = dayById(sel);
+  const d = ui.date, isT = d === today(), sel = data.training[d], day = dayOn(d);
   const header = title => `<header class="header"><div class="header-bar">${dateNav()}<button class="pill" data-action="plan-open">编辑计划</button></div>
     <p class="eyebrow">${md(d)} ${wd(d)}</p><h1>${esc(title)}</h1></header>`;
 
@@ -844,16 +863,14 @@ function vTrain(){
     h += `<div class="card ex-card${allDone ? ' all-done' : ''}">
       <div class="ex-head"><span class="ex-idx">${allDone ? I.check : idx + 1}</span>
         <div class="row-main"><div class="ex-name">${esc(ex.name)}</div><div class="row-sub">${ex.sets} × ${esc(ex.reps)} 次 · 休息 ${esc(ex.rest)}</div></div></div>
-      ${last ? `<div class="ex-info">上次 <b class="num">${esc(perfText(last))}</b></div>` : ''}
+      ${last ? `<div class="ex-info">上次 <b class="num">${esc(perfText(last.filter(s => s.done)))}</b></div>` : ''}
       ${ex.note ? `<div class="ex-info">${esc(ex.note)}</div>` : ''}
       <div class="sets">`;
-    // 预填重量：这次已填的 → 这次前面组填的（加重后自动跟上） → 上次同一组 → 上一组
-    // 预填次数：这次已填的 → 上次同一组 → 上一组
-    let prevW = '', prevR = '', ownW = null;
+    // 预填重量和次数：这次已填的 → 上次同一组 → 上一组（只有第一次做这个动作时才会用到）
+    let prevW = '', prevR = '';
     for (let i = 0; i < ex.sets; i++) {
-      const s = e && e.sets[i], pre = last ? last[Math.min(i, last.length - 1)] : null;
-      if (s && s.w != null) ownW = s.w;
-      const wv = s && s.w != null ? s.w : ownW != null ? ownW : pre && pre.w != null ? pre.w : prevW;
+      const s = e && e.sets[i], pre = last && lastSet(last, i);
+      const wv = s && s.w != null ? s.w : pre && pre.w != null ? pre.w : prevW;
       const rv = s && s.r != null ? s.r : pre && pre.r != null ? pre.r : prevR;
       prevW = wv; prevR = rv;
       const attrs = `data-ex="${ex.id}" data-i="${i}"`;
@@ -994,12 +1011,14 @@ function savePlanSheet(){
     if (sets < 1 || sets > 20) { toast('组数请填 1–20'); return; }
     const v = {name, sets, reps: val('x-reps') || '8–12', rest: val('x-rest') || '2分钟', note: val('x-note')};
     const day = dayById(ctx.dayId); if (!day) return closeSheet();
+    keepPlan(ctx.item && doneToday(ctx.item.id) > sets);
     if (ctx.item) Object.assign(ctx.item, v); else day.exercises.push(Object.assign({id: uid()}, v));
     save(); closeSheet(); render(); toast(ctx.item ? '已保存' : '已添加动作');
   } else {
     const code = val('d-code').slice(0, 3), name = val('d-name');
     if (!code || !name) { toast('请填写代号和名称'); return; }
     const v = {code, name, cardio: val('d-cardio')};
+    keepPlan();
     if (ctx.item) Object.assign(ctx.item, v); else data.plan.days.push(Object.assign({id: uid(), exercises: []}, v));
     save(); closeSheet(); render(); toast(ctx.item ? '已保存' : '已添加训练日');
   }
@@ -1008,11 +1027,11 @@ function deletePlanItem(){
   const ctx = sheetCtx;
   if (ctx.kind === 'ex') {
     const day = dayById(ctx.dayId), idx = day.exercises.indexOf(ctx.item), item = ctx.item;
-    day.exercises.splice(idx, 1); save(); closeSheet(); render(); haptic();
+    keepPlan(doneToday(item.id) > 0); day.exercises.splice(idx, 1); save(); closeSheet(); render(); haptic();
     toast(`已删除「${item.name}」`, () => { day.exercises.splice(Math.min(idx, day.exercises.length), 0, item); save(); render(); });
   } else {
     const idx = data.plan.days.indexOf(ctx.item), item = ctx.item;
-    data.plan.days.splice(idx, 1); save(); closeSheet(); render(); haptic();
+    keepPlan(data.training[today()] === item.id && hasLogged(today())); data.plan.days.splice(idx, 1); save(); closeSheet(); render(); haptic();
     toast(`已删除训练日 ${item.code}`, () => { data.plan.days.splice(Math.min(idx, data.plan.days.length), 0, item); save(); render(); });
   }
 }
@@ -1186,7 +1205,7 @@ function removeMeal(id){
     if (!st || e.pointerId !== st.pid) return;
     const {idx, target, dayId} = st, day = dayById(dayId);
     st = null;
-    if (day && target !== idx) { const [m] = day.exercises.splice(idx, 1); day.exercises.splice(target, 0, m); save(); }
+    if (day && target !== idx) { keepPlan(); const [m] = day.exercises.splice(idx, 1); day.exercises.splice(target, 0, m); save(); }
     render();
   };
   document.addEventListener('pointerup', end);
@@ -1287,13 +1306,14 @@ function weekRows(ws){
 function weekStats(ws){
   const rows = weekRows(ws), logged = rows.filter(r => r.t.count > 0), s = data.settings;
   const avg = k => logged.length ? logged.reduce((a, r) => a + r.t[k], 0) / logged.length : null;
-  const all = sortedWeights();
+  const all = sortedWeights(), days = data.plan.days.slice();
+  for (const r of rows) { const x = dayOn(r.d); if (x && !days.some(y => y.id === x.id)) days.push(x); }
   return {
     rows, logged,
     kcal: avg('kcal'), protein: avg('protein'), fat: avg('fat'), carbs: avg('carbs'),
     hit: logged.filter(r => r.t.protein >= s.protein).length,
-    trained: rows.filter(r => dayById(r.tr)).length,
-    byDay: data.plan.days.map(x => ({day: x, n: rows.filter(r => r.tr === x.id).length})),
+    trained: rows.filter(r => dayOn(r.d)).length,
+    byDay: days.map(x => ({day: x, n: rows.filter(r => r.tr === x.id).length})),
     w: avgIn(all, ws, addDays(ws, 6)), wPrev: avgIn(all, addDays(ws, -7), addDays(ws, -1)),
   };
 }
@@ -1351,7 +1371,7 @@ function vHistory(){
 
   <div class="list">${st.rows.map(r => {
     const future = r.d > t;
-    const td = dayById(r.tr), badge = td ? `<span class="badge" style="background:${dayColor(td.id)}">${esc(td.code)}</span>` : '';
+    const td = dayOn(r.d), badge = td ? `<span class="badge" style="background:${dayColor(td.id)}">${esc(td.code)}</span>` : '';
     return `<button class="row" data-action="open-day" data-date="${r.d}" ${future ? 'disabled' : ''}>
       <div class="row-main"><div class="row-title">${wd(r.d)}<span class="muted">${mdShort(r.d)}</span>${badge}</div>
       <div class="row-sub">${r.t.count ? `蛋白质 ${f1(r.t.protein)}g · 脂肪 ${f1(r.t.fat)}g${r.t.protein >= s.protein ? ' · 蛋白质达标' : ''}` : future ? '' : '未记录'}</div></div>
@@ -1506,7 +1526,7 @@ const actions = {
   'pick-day': b => { if (setDay(ui.date, b.dataset.id)) { window.scrollTo(0, 0); render(); haptic(); } },
   'change-day': () => { if (setDay(ui.date, null)) { window.scrollTo(0, 0); render(); } },
   'set-toggle': b => {
-    const day = dayById(data.training[ui.date]), ex = day && day.exercises.find(x => x.id === b.dataset.ex);
+    const day = dayOn(ui.date), ex = day && day.exercises.find(x => x.id === b.dataset.ex);
     if (!ex) return;
     const i = +b.dataset.i, s = ensureEx(ensureWorkout(ui.date, day), ex).sets[i];
     if (s.done) s.done = false;
@@ -1514,12 +1534,12 @@ const actions = {
     save(); render();
   },
   'ex-done': b => {
-    const day = dayById(data.training[ui.date]), ex = day && day.exercises.find(x => x.id === b.dataset.ex);
+    const day = dayOn(ui.date), ex = day && day.exercises.find(x => x.id === b.dataset.ex);
     if (!ex) return;
     markDone(day, [ex]); save(); render(); haptic();
   },
   'train-all': () => {
-    const day = dayById(data.training[ui.date]); if (!day) return;
+    const day = dayOn(ui.date); if (!day) return;
     const before = data.workouts[ui.date] ? JSON.parse(JSON.stringify(data.workouts[ui.date])) : null, date = ui.date;
     markDone(day, day.exercises); save(); render(); haptic();
     toast('已全部标记完成', () => { if (before) data.workouts[date] = before; else delete data.workouts[date]; save(); render(); });
@@ -1601,7 +1621,7 @@ const actions = {
   'export': () => exportData(),
   'import': () => { const f = $('#import-file'); f.value = ''; f.click(); },
   'clear': () => {
-    if (!confirm('清除全部数据？饮食、体重、常用餐都会被删除，无法撤销。建议先导出备份。')) return;
+    if (!confirm('清除全部数据？饮食、体重、训练记录、训练计划和常用餐都会被删除，无法撤销。建议先导出备份。')) return;
     data = defaults(); save(); render(); toast('已清除全部数据');
   },
   'go-backup': () => { ui.tab = 'settings'; render(); bounceTab(); const el = $('#backup'); if (el) el.scrollIntoView({behavior: 'smooth', block: 'start'}); },
@@ -1639,15 +1659,15 @@ document.addEventListener('change', e => {
   const el = e.target;
   if (el.id === 'import-file' && el.files && el.files[0]) { importFile(el.files[0]); return; }
   if (el.id === 'cardio' || el.classList.contains('set-in')) {
-    const day = dayById(data.training[ui.date]); if (!day) return;
+    const day = dayOn(ui.date); if (!day) return;
     const w = ensureWorkout(ui.date, day);
     if (el.id === 'cardio') { w.cardio = el.checked; if (el.checked) haptic(); }
     else {
       const ex = day.exercises.find(x => x.id === el.dataset.ex); if (!ex) return;
       const v = num(el.value), rec = ensureEx(w, ex), i = +el.dataset.i;
       rec.sets[i][el.dataset.field] = v == null ? null : el.dataset.field === 'r' ? Math.round(v) : v;
-      // 改了重量（比如加重），后面还没做、也没单独改过的组跟着变
-      if (el.dataset.field === 'w') for (let j = i + 1; j < ex.sets; j++) {
+      // 第一次做这个动作、没有上次记录可参考时，后面还没填的组先跟着这组的重量
+      if (el.dataset.field === 'w' && !lastPerf(ex, ui.date)) for (let j = i + 1; j < ex.sets; j++) {
         if (rec.sets[j].done || rec.sets[j].w != null) break;
         const nx = document.querySelector(`.set-in[data-ex="${ex.id}"][data-i="${j}"][data-field="w"]`);
         if (nx) nx.value = v == null ? '' : f1(v);
