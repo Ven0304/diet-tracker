@@ -1120,10 +1120,8 @@ function openSheet(ctx){
     h += `<div class="section-head"><span>常用餐</span></div><div class="chips">${data.presets.map(p =>
       `<button class="chip" data-action="quick" data-id="${p.id}">${I.plus}${esc(p.name)}<small class="num">${fk(p.kcal)} kcal</small></button>`).join('')}</div>`;
   }
-  if (ctx.mode === 'add' || ctx.mode === 'edit') {
-    h += `<button class="paste-btn" data-action="paste-ai">${I.paste}<span>粘贴 AI 估算结果</span></button>
-      <div class="list paste-box" id="f-paste" hidden><textarea id="f-paste-text" placeholder="把 AI 的回答粘贴到这里，会自动识别热量、蛋白质、脂肪、碳水"></textarea></div>`;
-  }
+  h += `<button class="paste-btn" data-action="paste-ai">${I.paste}<span>粘贴 AI 估算结果</span></button>
+    <div class="list paste-box" id="f-paste" hidden><textarea id="f-paste-text" placeholder="把 AI 的回答粘贴到这里，会自动识别热量、蛋白质、脂肪、碳水"></textarea></div>`;
   h += `<div class="list">
       <div class="field"><label for="f-name">名称</label><input class="in left" id="f-name" type="text" autocomplete="off" placeholder="例如：牛肉、鱼、半份米饭" value="${esc(it.name || '')}"></div>
       ${fieldNum('kcal', '热量', 'kcal', it.kcal, '必填')}
