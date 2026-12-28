@@ -136,7 +136,7 @@ button.row:disabled:active{background:none}
 .seg-thumb{position:absolute;z-index:0;top:2px;bottom:2px;left:0;width:0;border-radius:7px;background:#fff;
   box-shadow:0 3px 8px rgba(0,0,0,.12),0 3px 1px rgba(0,0,0,.04);transition:transform .4s var(--spring),width .4s var(--spring)}
 .seg-thumb.instant{transition:none}
-.segmented.small button{padding:5px 10px}
+.segmented.small button{flex:1 0 auto;padding:5px 10px}
 .segmented.mb{margin-bottom:24px}
 
 /* 按钮 */
@@ -283,9 +283,10 @@ html::-webkit-scrollbar,body::-webkit-scrollbar,.sheet-body::-webkit-scrollbar{d
 .set-field span{font-size:13px;color:var(--label2);flex:none}
 .set-x{color:var(--label3);font-size:15px;flex:none}
 .set.done .set-field input{color:var(--label2)}
-.set-btn{margin-left:auto;width:32px;height:32px;border-radius:16px;border:2px solid rgba(60,60,67,.28);display:inline-flex;align-items:center;justify-content:center;
+.set-btn{position:relative;margin-left:auto;width:36px;height:36px;border-radius:18px;border:2px solid rgba(60,60,67,.28);display:inline-flex;align-items:center;justify-content:center;
   color:transparent;flex:none;transition:background-color .25s,border-color .25s,transform .3s var(--out)}
-.set-btn svg{width:17px;height:17px}
+.set-btn svg{width:19px;height:19px}
+.set-btn::after{content:"";position:absolute;inset:-8px} /* 可点范围扩大到 48px */
 .set-btn:active{transform:scale(.85);transition:none}
 .set.done .set-btn{background:var(--green);border-color:var(--green);color:#fff}
 .set-btn.just{animation:check .45s var(--bounce)}
@@ -336,7 +337,7 @@ html::-webkit-scrollbar,body::-webkit-scrollbar,.sheet-body::-webkit-scrollbar{d
     <svg viewBox="0 0 28 28" fill="none" stroke="currentColor"><circle cx="14" cy="14" r="10" stroke-width="3.6" stroke-dasharray="3.6 4.25"/><circle cx="14" cy="14" r="7" stroke-width="2.4"/><circle cx="14" cy="14" r="2.6" stroke-width="2.2"/></svg>设置</button>
 </nav>
 
-<div class="backdrop" id="backdrop" data-action="sheet-cancel"></div>
+<div class="backdrop" id="backdrop" data-action="sheet-dismiss"></div>
 <div class="sheet" id="sheet" role="dialog" aria-modal="true"></div>
 <div class="toast" id="toast" role="status"></div>
 <input type="file" id="import-file" accept="application/json,.json" hidden>
@@ -510,9 +511,10 @@ function workoutProgress(date){
   }
   return {day, done, total: daySets(day), cardio: !!(w && w.cardio)};
 }
+// 这天填过任何训练内容（填了重量还没打勾也算）
 function hasLogged(date){
   const w = data.workouts[date];
-  return !!w && Object.values(w.ex || {}).some(e => e.sets.some(s => s.done));
+  return !!w && (w.cardio || Object.values(w.ex || {}).some(e => e.sets.some(s => s.done || s.w != null || s.r != null)));
 }
 function ensureWorkout(date, day){
   let w = data.workouts[date];
@@ -565,7 +567,7 @@ function markDone(day, exList){
 }
 function setDay(date, id){
   if ((data.training[date] || null) === id) return true;
-  if (hasLogged(date) && !confirm('这天已经记录了训练，更换训练日会清空这些记录。确定更换吗？')) return false;
+  if (hasLogged(date) && !confirm('这天已经填了训练记录，更换训练日会清空。确定更换吗？')) return false;
   delete data.workouts[date];
   if (id) data.training[date] = id; else delete data.training[date];
   save();
@@ -917,7 +919,7 @@ function needsBackup(){
 }
 
 /* ---------- 饮食编辑面板 ---------- */
-let sheetCtx = null, sheetTimer = null;
+let sheetCtx = null, sheetTimer = null, sheetStart = '';
 function fieldNum(key, label, unit, val, ph){
   return `<div class="field"><label for="f-${key}">${label}</label><input class="in num" id="f-${key}" type="text" inputmode="decimal" autocomplete="off" placeholder="${ph}" value="${val == null || val === '' ? '' : f1(val)}"><span class="unit">${unit}</span></div>`;
 }
@@ -1044,6 +1046,17 @@ function presentSheet(){
   document.body.classList.add('sheet-open');
   $('#backdrop').classList.add('open');
   $('#sheet').classList.add('open');
+  sheetStart = sheetState();
+}
+// 面板里现在填的内容，用来判断和刚打开时比有没有改过
+function sheetState(){
+  const type = sheetCtx.item && document.querySelector('#f-type .on');
+  return [...$('#sheet').querySelectorAll('input:not([type=checkbox]),textarea')].map(el => el.value).concat(type ? type.dataset.v : '').join('\n');
+}
+// 点面板外面、下滑、按 Esc 关闭时走这里：填过东西就先确认。点「取消」是明确要放弃，不再问
+function dismissSheet(){
+  if (!sheetCtx || (sheetState() !== sheetStart && !confirm('放弃刚才填写的内容？'))) return;
+  closeSheet();
 }
 function closeSheet(){
   document.body.classList.remove('sheet-open');
@@ -1170,7 +1183,7 @@ function removeMeal(id){
     dragging = false;
     sheet.classList.remove('dragging'); back.classList.remove('dragging');
     sheet.style.transform = ''; back.style.opacity = '';
-    if (dy > sheet.offsetHeight * .3 || (dy > 30 && vel > .5)) closeSheet();
+    if (dy > sheet.offsetHeight * .3 || (dy > 30 && vel > .5)) dismissSheet();
   };
   sheet.addEventListener('pointerup', end);
   sheet.addEventListener('pointercancel', end);
@@ -1213,6 +1226,27 @@ function removeMeal(id){
 })();
 
 /* ---------- 体重 ---------- */
+function readKg(el){
+  const kg = num(el.value);
+  if (kg == null || kg < 30 || kg > 300) { toast('请输入正确的体重'); el.focus(); return null; }
+  return Math.round(kg * 10) / 10;
+}
+function openWeightSheet(item){
+  sheetCtx = {kind: 'weight', item};
+  $('#sheet').innerHTML = sheetTop('<button class="left" data-action="sheet-cancel">取消</button>', `${md(item.date)} ${wd(item.date)}`, '<button class="right" data-action="sheet-save">完成</button>') +
+    `<div class="sheet-body"><div class="list">${fieldNum('kg', '体重', 'kg', item.kg, '0.0')}</div>
+      <button class="btn danger" data-action="sheet-delete">删除这条记录</button></div>`;
+  presentSheet();
+}
+function saveWeightSheet(){
+  const kg = readKg($('#f-kg')); if (kg == null) return;
+  sheetCtx.item.kg = kg; save(); closeSheet(); render(); toast('已保存');
+}
+function deleteWeight(){
+  const item = sheetCtx.item;
+  data.weights = data.weights.filter(w => w !== item); save(); closeSheet(); render(); haptic();
+  toast(`已删除 ${md(item.date)} 的体重`, () => { data.weights.push(item); save(); ui.flash = item.date; render(); });
+}
 function vWeight(){
   const ws = sortedWeights(), t = today(), todayW = ws.find(w => w.date === t);
   const w1 = avgIn(ws, addDays(t, -6), t), w2 = avgIn(ws, addDays(t, -13), addDays(t, -7)), w3 = avgIn(ws, addDays(t, -20), addDays(t, -14));
@@ -1221,7 +1255,7 @@ function vWeight(){
   const adv = advice(w1, w2, w3);
   const last = ws[ws.length - 1];
 
-  let h = `<header class="header"><div class="header-bar"></div><p class="eyebrow">每天早上起床、如厕后称重</p><h1>体重</h1></header>
+  let h = `<header class="header"><p class="eyebrow">每天早上起床、如厕后称重</p><h1>体重</h1></header>
   <div class="list">
     <div class="field"><label for="w-date">日期</label><input class="in" id="w-date" type="date" value="${t}" max="${t}"></div>
     <div class="field"><label for="w-kg">体重</label><input class="in num" id="w-kg" type="text" inputmode="decimal" autocomplete="off" placeholder="${last ? f1(last.kg) : '0.0'}"><span class="unit">kg</span></div>
@@ -1246,9 +1280,9 @@ function vWeight(){
 
   if (ws.length) {
     const rev = ws.slice().reverse().slice(0, 60);
-    h += `<div class="section-head"><span>记录</span><span>点按可删除</span></div><div class="list">${rev.map((w, i) => {
+    h += `<div class="section-head"><span>记录</span></div><div class="list">${rev.map((w, i) => {
       const prev = rev[i + 1], dl = prev ? w.kg - prev.kg : null;
-      return `<button class="row${w.date === ui.flash ? ' enter' : ''}" data-action="w-del" data-date="${w.date}">
+      return `<button class="row${w.date === ui.flash ? ' enter' : ''}" data-action="w-edit" data-date="${w.date}">
         <div class="row-main"><div class="row-title">${md(w.date)}<span class="muted">${wd(w.date)}</span></div></div>
         ${dl != null && Math.abs(dl) >= 0.05 ? `<span class="delta ${dl < 0 ? 'down' : ''}">${signed(dl)}</span>` : ''}
         <div class="row-value num" style="color:var(--label)">${f1(w.kg)}<small class="muted"> kg</small></div></button>`;
@@ -1346,7 +1380,7 @@ function vHistory(){
   const stat = (k, v, unit) => `<div class="stat"><div class="k">${k}</div><div class="v num">${v}${unit ? `<small>${unit}</small>` : ''}</div></div>`;
   const wdelta = st.w && st.wPrev ? `（${signed(st.w.avg - st.wPrev.avg)}）` : '';
 
-  let h = `<header class="header"><div class="header-bar"></div><p class="eyebrow">按周查看</p><h1>历史</h1></header>
+  let h = `<header class="header"><p class="eyebrow">按周查看</p><h1>历史</h1></header>
   <div class="week-nav">
     <button class="icon-btn filled" data-action="week" data-n="-1" aria-label="上一周">${I.left}</button>
     <div class="week-label">${md(ws)} – ${md(we)}</div>
@@ -1425,7 +1459,7 @@ function vSettings(){
   const s = data.settings;
   const sf = (key, label, unit, val, ph) => `<div class="field"><label for="s-${key}">${label}</label><input class="in num" id="s-${key}" data-setting="${key}" type="text" inputmode="decimal" autocomplete="off" placeholder="${ph}" value="${val == null || val === '' ? '' : f1(val)}"><span class="unit">${unit}</span></div>`;
   const standalone = window.navigator.standalone === true || (window.matchMedia && matchMedia('(display-mode: standalone)').matches);
-  let h = `<header class="header"><div class="header-bar"></div><p class="eyebrow">目标、常用餐与备份</p><h1>设置</h1></header>
+  let h = `<header class="header"><p class="eyebrow">目标、常用餐与备份</p><h1>设置</h1></header>
   <div class="section-head"><span>每日目标</span></div>
   <div class="list">
     ${sf('kcal', '热量', 'kcal', s.kcal, '2450')}
@@ -1568,7 +1602,8 @@ const actions = {
   },
   'fill-kcal': () => { $('#f-kcal').value = estKcal(readForm()); updateHint(); },
   'sheet-cancel': () => closeSheet(),
-  'sheet-save': () => { if (sheetCtx && sheetCtx.kind) savePlanSheet(); else sheetSave(); },
+  'sheet-dismiss': () => dismissSheet(),
+  'sheet-save': () => { const k = sheetCtx && sheetCtx.kind; if (k === 'weight') saveWeightSheet(); else if (k) savePlanSheet(); else sheetSave(); },
   'quick': b => {
     const p = data.presets.find(x => x.id === b.dataset.id); if (!p) return;
     const on = document.querySelector('#f-type .on'), type = on ? on.dataset.v : (p.type || 'lunch');
@@ -1578,6 +1613,7 @@ const actions = {
   },
   'sheet-delete': () => {
     const ctx = sheetCtx;
+    if (ctx.kind === 'weight') { deleteWeight(); return; }
     if (ctx.kind) { deletePlanItem(); return; }
     if (ctx.mode === 'edit') {
       const idx = data.meals.indexOf(ctx.item), item = ctx.item;
@@ -1597,20 +1633,15 @@ const actions = {
   },
   'toast-undo': () => { const f = undoFn; undoFn = null; $('#toast').classList.remove('show'); if (f) f(); },
   'w-save': () => {
-    const date = $('#w-date').value || today(), kg = num($('#w-kg').value);
-    if (kg == null || kg < 30 || kg > 300) { toast('请输入正确的体重'); $('#w-kg').focus(); return; }
+    const date = $('#w-date').value || today(), kg = readKg($('#w-kg')); if (kg == null) return;
     if (date > today()) { toast('不能记录未来的日期'); return; }
     const ex = data.weights.find(w => w.date === date);
-    if (ex) ex.kg = Math.round(kg * 10) / 10; else data.weights.push({date, kg: Math.round(kg * 10) / 10});
+    if (ex) ex.kg = kg; else data.weights.push({date, kg});
     save(); if (document.activeElement) document.activeElement.blur();
     ui.flash = date; render(); haptic();
     toast(`已记录 ${md(date)} ${f1(kg)} kg`);
   },
-  'w-del': b => {
-    const date = b.dataset.date, item = data.weights.find(w => w.date === date); if (!item) return;
-    data.weights = data.weights.filter(w => w !== item); save(); render(); haptic();
-    toast(`已删除 ${md(date)} 的体重`, () => { data.weights.push(item); save(); ui.flash = item.date; render(); });
-  },
+  'w-edit': b => { const item = data.weights.find(w => w.date === b.dataset.date); if (item) openWeightSheet(item); },
   'w-range': b => { if (ui.wRange === b.dataset.v) return; ui.wRange = b.dataset.v; animCharts = true; render(); },
   'week': b => { const n = addDays(ui.week, 7 * +b.dataset.n); if (n <= monday(today())) { ui.week = n; animCharts = true; render(); } },
   'h-metric': b => { if (ui.hMetric === b.dataset.v) return; ui.hMetric = b.dataset.v; animCharts = true; render(); },
@@ -1652,7 +1683,7 @@ document.addEventListener('focusin', e => {
   if (el.matches && el.matches('.set-in, input.in.num')) setTimeout(() => { try { el.setSelectionRange(0, el.value.length); } catch (err) {} }, 0);
 });
 document.addEventListener('keydown', e => {
-  if (e.key === 'Escape' && sheetCtx) closeSheet();
+  if (e.key === 'Escape') dismissSheet();
   if (e.key === 'Enter' && e.target.matches('#w-kg')) actions['w-save']();
 });
 document.addEventListener('change', e => {
