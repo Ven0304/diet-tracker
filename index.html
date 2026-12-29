@@ -160,6 +160,7 @@ button.row:disabled:active{background:none}
 .field input.in::placeholder{color:var(--label3)}
 .field input[type=date].in{min-height:44px;display:flex;justify-content:flex-end}
 .field input[type=date].in::-webkit-date-and-time-value{text-align:right}
+.field>label small{margin-left:6px;font-size:13px;color:var(--label2)}
 .field .unit{color:var(--label2);font-size:17px;min-width:30px}
 .switch{position:relative;width:51px;height:31px;flex:none}
 .switch input{position:absolute;inset:0;margin:0;opacity:0;z-index:1;cursor:pointer}
@@ -207,6 +208,7 @@ button.row:disabled:active{background:none}
 /* 统计 */
 .stats{display:grid;grid-template-columns:repeat(3,1fr);row-gap:16px;column-gap:8px}
 .stat .k{font-size:13px;color:var(--label2)}
+.stat .delta{margin-top:2px}
 .stat .v{font-size:22px;font-weight:600;margin-top:3px;white-space:nowrap}
 .stat .v small{font-size:13px;color:var(--label2);font-weight:500;margin-left:2px}
 .advice{display:flex;gap:12px;align-items:flex-start}
@@ -419,7 +421,7 @@ button:has(>.tap){position:relative}
   <button class="tab" data-action="tab" data-tab="train">
     <svg viewBox="0 0 28 28" fill="none" stroke="currentColor" stroke-width="2.6" stroke-linecap="round"><path d="M3.5 11v6M8.5 7v14M19.5 7v14M24.5 11v6M8.5 14h11"/></svg>训练</button>
   <button class="tab" data-action="tab" data-tab="weight">
-    <svg viewBox="0 0 28 28" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round"><path d="M3.5 9l6 6.5 4.5-4 10.5 9"/><path d="M19 20.5h5.5V15"/></svg>体重</button>
+    <svg viewBox="0 0 28 28" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round"><path d="M3.5 9l6 6.5 4.5-4 10.5 9"/><path d="M19 20.5h5.5V15"/></svg>身体</button>
   <button class="tab" data-action="tab" data-tab="history">
     <svg viewBox="0 0 28 28" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round"><rect x="4" y="6" width="20" height="18" rx="4"/><path d="M4 11.5h20M9.5 3.5v4M18.5 3.5v4"/></svg>历史</button>
   <button class="tab" data-action="tab" data-tab="settings">
@@ -488,11 +490,13 @@ function defaultPlan(){
     ]},
   ]};
 }
+// 围度（cm）。写明量哪里：隔很久才量一次，位置一致才能比较
+const SIZES = [['waist', '腰围', '肚脐一圈'], ['hip', '臀围', '臀部最宽处'], ['leg', '腿围', '大腿最粗处']];
 function defaults(){
   return {
     version: 1,
     settings: {kcal: 2450, protein: 160, fat: 70, carbs: null},
-    meals: [], weights: [], training: {}, lastExport: null,
+    meals: [], weights: [], sizes: [], training: {}, lastExport: null,
     plan: defaultPlan(), planLog: [], workouts: {},
     presets: [
       {id: uid(), name: '燕麦50g + 蛋白粉1勺', type: 'breakfast', kcal: 304, protein: 29, fat: 5.2, carbs: 35.8},
@@ -508,6 +512,7 @@ function normalize(d){
     settings: Object.assign({}, base.settings, d.settings || {}),
     meals: Array.isArray(d.meals) ? d.meals.filter(m => m && m.id && m.date) : [],
     weights: Array.isArray(d.weights) ? d.weights.filter(w => w && w.date && isFinite(w.kg)) : [],
+    sizes: Array.isArray(d.sizes) ? d.sizes.filter(z => z && z.date && SIZES.some(([k]) => z[k] != null)) : [],
     training: d.training && typeof d.training === 'object' ? d.training : {},
     presets: Array.isArray(d.presets) ? d.presets.filter(p => p && p.id) : base.presets,
     lastExport: d.lastExport || null,
@@ -563,6 +568,7 @@ function totals(date){
 }
 function carbAuto(){ const s = data.settings; return Math.max(0, Math.round((s.kcal - 4 * s.protein - 9 * s.fat) / 4)); }
 function carbTarget(){ const c = data.settings.carbs; return c != null && c !== '' ? +c : carbAuto(); }
+const sortedSizes = () => data.sizes.slice().sort((a, b) => a.date < b.date ? -1 : 1);
 function sortedWeights(){ return data.weights.slice().sort((a, b) => a.date < b.date ? -1 : 1); }
 function avgIn(ws, from, to){
   const xs = ws.filter(w => w.date >= from && w.date <= to).map(w => +w.kg);
@@ -680,7 +686,7 @@ function guessType(){
 /* 轻触反馈。安卓直接震动；iPhone 没有震动接口，只有手指亲自点到系统开关时才会震（iOS 26.5 起不认脚本触发），
    所以在需要震动的按钮上盖一层透明的 label，里面连着一个隐藏的系统开关 */
 function haptic(){ if (navigator.vibrate) navigator.vibrate(8); }
-const HAPTIC = ['set-toggle', 'ex-done', 'train-all', 'train', 'pick-day', 'quick', 'sheet-save', 'sheet-delete', 'w-save', 'theme', 'cal-pick'];
+const HAPTIC = ['set-toggle', 'ex-done', 'train-all', 'train', 'pick-day', 'quick', 'sheet-save', 'sheet-delete', 'w-save', 'z-save', 'theme', 'cal-pick'];
 function armHaptics(root){
   if (!('switch' in HTMLInputElement.prototype)) return;
   root.querySelectorAll('[data-action]').forEach(b => {
@@ -690,7 +696,7 @@ function armHaptics(root){
 }
 
 /* ---------- 界面状态 ---------- */
-const ui = {tab: 'today', date: today(), week: monday(today()), wRange: '30', hMetric: 'kcal', flash: null, planEdit: false, justSet: null, openEx: new Set()};
+const ui = {tab: 'today', date: today(), week: monday(today()), wRange: '30', body: 'weight', zMetric: 'waist', hMetric: 'kcal', flash: null, planEdit: false, justSet: null, openEx: new Set()};
 let lastToday = today();
 let animCharts = false; // 图表的入场动画：每页第一次打开时播一次，之后只在换范围、换周、换指标时播
 const chartSeen = new Set();
@@ -700,9 +706,10 @@ function render(){
   endFold();
   document.querySelectorAll('.tab').forEach(b => b.classList.toggle('on', b.dataset.tab === ui.tab));
   document.querySelectorAll('.view').forEach(v => v.classList.toggle('active', v.id === 'view-' + ui.tab));
-  const views = {today: vToday, train: vTrain, weight: vWeight, history: vHistory, settings: vSettings};
+  const views = {today: vToday, train: vTrain, weight: vBody, history: vHistory, settings: vSettings};
   const view = $('#view-' + ui.tab);
-  if (!chartSeen.has(ui.tab)) { chartSeen.add(ui.tab); animCharts = true; }
+  const page = ui.tab === 'weight' ? ui.body : ui.tab;
+  if (!chartSeen.has(page)) { chartSeen.add(page); animCharts = true; }
   // 训练页打勾很频繁：还是同一页时只改变化的地方，按钮留在原地，过渡动画才接得上
   const html = views[ui.tab](), key = [ui.tab, ui.date, data.training[ui.date], ui.planEdit].join();
   if (ui.tab === 'train' && !ui.planEdit && key === shownKey) morph(view, html); else view.innerHTML = html;
@@ -869,7 +876,7 @@ function navTitle(){
     const day = dayOn(ui.date);
     return day ? `${day.code} · ${day.name}` : '训练';
   }
-  if (ui.tab === 'weight') return '体重';
+  if (ui.tab === 'weight') return '身体';
   if (ui.tab === 'history') return '历史';
   if (ui.tab === 'settings') return '设置';
   return ui.date === today() ? '今天' : ui.date === addDays(today(), -1) ? '昨天' : md(ui.date);
@@ -1470,6 +1477,13 @@ function deleteWeight(){
   data.weights = data.weights.filter(w => w !== item); save(); closeSheet(); render(); haptic();
   toast(`已删除 ${md(item.date)} 的体重`, () => { data.weights.push(item); save(); ui.flash = item.date; render(); });
 }
+// 身体页：体重和围度共用一个标签
+function vBody(){
+  const first = ui.body === 'weight' && !data.weights.length;
+  return `<header class="header">${first ? '<p class="eyebrow">每天早上起床、如厕后称重</p>' : ''}<h1>身体</h1></header>
+    <div class="segmented mb" data-seg="body">${[['weight', '体重'], ['size', '围度']].map(([v, n]) => `<button class="${ui.body === v ? 'on' : ''}" data-action="body" data-v="${v}">${n}</button>`).join('')}</div>
+    ${ui.body === 'size' ? vSize() : vWeight()}`;
+}
 function vWeight(){
   const ws = sortedWeights(), t = today(), todayW = ws.find(w => w.date === t);
   const w1 = avgIn(ws, addDays(t, -6), t), w2 = avgIn(ws, addDays(t, -13), addDays(t, -7)), w3 = avgIn(ws, addDays(t, -20), addDays(t, -14));
@@ -1478,8 +1492,7 @@ function vWeight(){
   const adv = advice(w1, w2, w3);
   const last = ws[ws.length - 1];
 
-  let h = `<header class="header">${ws.length ? '' : '<p class="eyebrow">每天早上起床、如厕后称重</p>'}<h1>体重</h1></header>
-  <div class="list">
+  let h = `<div class="list">
     <div class="field"><label for="w-date">日期</label><input class="in" id="w-date" type="date" value="${t}" max="${t}"></div>
     <div class="field"><label for="w-kg">体重</label><input class="in num" id="w-kg" type="text" inputmode="decimal" autocomplete="off" placeholder="${last ? f1(last.kg) : '0.0'}"><span class="unit">kg</span></div>
   </div>
@@ -1531,14 +1544,16 @@ function advice(w1, w2, w3){
 }
 
 function weightChart(ws, anim){
-  const t = today();
-  const from = ui.wRange === 'all' ? (ws[0] ? ws[0].date : t) : addDays(t, -(+ui.wRange - 1));
+  const from = ui.wRange === 'all' ? '' : addDays(today(), -(+ui.wRange - 1));
   const pts = ws.filter(w => w.date >= from);
   if (pts.length < 2) return `<div class="empty-chart">记录两天以上的体重后，这里会显示曲线</div>`;
-  const avg = pts.map(p => ({date: p.date, kg: avgIn(ws, addDays(p.date, -6), p.date).avg}));
+  return trendChart(pts.map(p => ({date: p.date, v: +p.kg})), pts.map(p => ({date: p.date, v: avgIn(ws, addDays(p.date, -6), p.date).avg})), '体重趋势', anim);
+}
+// 画曲线：pts 是圆点，avg 是连成线的值
+function trendChart(pts, avg, label, anim){
   const W = 340, H = 180, L = 36, R = 12, T = 12, B = 26;
   const start = pts[0].date, end = pts[pts.length - 1].date, span = Math.max(1, diffDays(start, end));
-  const vals = pts.map(p => +p.kg).concat(avg.map(a => a.kg));
+  const vals = pts.concat(avg).map(p => p.v);
   let lo = Math.min(...vals), hi = Math.max(...vals);
   if (hi - lo < 1) { const m = (hi + lo) / 2; lo = m - .5; hi = m + .5; }
   const padV = (hi - lo) * .12; lo -= padV; hi += padV;
@@ -1549,12 +1564,69 @@ function weightChart(ws, anim){
     const v = lo + (hi - lo) * i / 3, yy = y(v).toFixed(1);
     g += `<line x1="${L}" x2="${W - R}" y1="${yy}" y2="${yy}" stroke="var(--line)"/><text x="${L - 6}" y="${+yy + 3.5}" text-anchor="end" class="ax">${v.toFixed(1)}</text>`;
   }
-  const dots = pts.map((p, i) => `<circle${anim ? ` class="pop" style="animation-delay:${(.15 + i / pts.length * .8).toFixed(2)}s"` : ''} cx="${x(p.date).toFixed(1)}" cy="${y(p.kg).toFixed(1)}" r="3.2" fill="${C.blue}"/>`).join('');
-  const line = avg.map((a, i) => (i ? 'L' : 'M') + x(a.date).toFixed(1) + ' ' + y(a.kg).toFixed(1)).join(' ');
-  return `<svg class="chart" viewBox="0 0 ${W} ${H}" role="img" aria-label="体重趋势"><defs><linearGradient id="g-weight" x1="0" y1="0" x2="0" y2="1"><stop stop-color="${C.blue}" stop-opacity=".2"/><stop offset="1" stop-color="${C.blue}" stop-opacity="0"/></linearGradient></defs>
+  const dots = pts.map((p, i) => `<circle${anim ? ` class="pop" style="animation-delay:${(.15 + i / pts.length * .8).toFixed(2)}s"` : ''} cx="${x(p.date).toFixed(1)}" cy="${y(p.v).toFixed(1)}" r="3.2" fill="${C.blue}"/>`).join('');
+  const line = avg.map((a, i) => (i ? 'L' : 'M') + x(a.date).toFixed(1) + ' ' + y(a.v).toFixed(1)).join(' ');
+  return `<svg class="chart" viewBox="0 0 ${W} ${H}" role="img" aria-label="${label}"><defs><linearGradient id="g-weight" x1="0" y1="0" x2="0" y2="1"><stop stop-color="${C.blue}" stop-opacity=".2"/><stop offset="1" stop-color="${C.blue}" stop-opacity="0"/></linearGradient></defs>
     <path${anim ? ' class="pop" style="animation-delay:.5s"' : ''} d="${line} L${x(end).toFixed(1)} ${H - B} L${L} ${H - B}Z" fill="url(#g-weight)"/>${g}${dots}
     <path${anim ? ' class="draw" pathLength="1"' : ''} d="${line}" fill="none" stroke="${C.blue}" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round"/>
     <text x="${L}" y="${H - 6}" class="ax">${mdShort(start)}</text><text x="${W - R}" y="${H - 6}" text-anchor="end" class="ax">${mdShort(end)}</text></svg>`;
+}
+
+/* ---------- 围度 ---------- */
+const sizeText = z => SIZES.filter(([k]) => z[k] != null).map(([k, n]) => `${n} ${f1(z[k])}`).join(' · ');
+// pre：页面上的输入框用 z-，编辑面板里的用 f-，不能重名
+const sizeField = (pre, [k, n, where], val, ph) => `<div class="field"><label for="${pre + k}">${n}<small>${where}</small></label><input class="in num" id="${pre + k}" type="text" inputmode="decimal" autocomplete="off" placeholder="${ph}" value="${val == null ? '' : f1(val)}"><span class="unit">cm</span></div>`;
+// 读三个输入框，空着的是 null；填错或全空时提示并返回 null
+function readSizes(pre){
+  const v = {};
+  for (const [k, n] of SIZES) {
+    const el = $('#' + pre + k), x = num(el.value);
+    if (x != null && (x < 20 || x > 250)) { toast(`请输入正确的${n}`); el.focus(); return null; }
+    v[k] = x == null ? null : Math.round(x * 10) / 10;
+  }
+  if (SIZES.every(([k]) => v[k] == null)) { toast('至少填一项'); $('#' + pre + 'waist').focus(); return null; }
+  return v;
+}
+function openSizeSheet(item){
+  sheetCtx = {kind: 'size', item};
+  $('#sheet').innerHTML = sheetTop('<button class="left" data-action="sheet-cancel">取消</button>', `${md(item.date)} ${wd(item.date)}`, '<button class="right" data-action="sheet-save">完成</button>') +
+    `<div class="sheet-body"><div class="list">${SIZES.map(s => sizeField('f-', s, item[s[0]], '没量')).join('')}</div>
+      <button class="btn danger" data-action="sheet-delete">删除这条记录</button></div>`;
+  presentSheet();
+}
+function saveSizeSheet(){
+  const v = readSizes('f-'); if (!v) return;
+  Object.assign(sheetCtx.item, v); save(); closeSheet(); render(); toast('已保存');
+}
+function deleteSize(){
+  const item = sheetCtx.item;
+  data.sizes = data.sizes.filter(z => z !== item); save(); closeSheet(); render(); haptic();
+  toast(`已删除 ${md(item.date)} 的围度`, () => { data.sizes.push(item); save(); ui.flash = item.date; render(); });
+}
+function vSize(){
+  const zs = sortedSizes(), t = today(), of = k => zs.filter(z => z[k] != null).map(z => ({date: z.date, v: +z[k]}));
+  let h = `<div class="list">
+    <div class="field"><label for="z-date">日期</label><input class="in" id="z-date" type="date" value="${t}" max="${t}"></div>
+    ${SIZES.map(s => { const xs = of(s[0]); return sizeField('z-', s, null, xs.length ? f1(xs[xs.length - 1].v) : '可不填'); }).join('')}
+  </div>
+  <button class="btn tight" data-action="z-save">记录</button>`;
+  if (!zs.length) return h;
+
+  const pts = of(ui.zMetric), name = SIZES.find(([k]) => k === ui.zMetric)[1];
+  h += `<div class="card"><div class="stats">${SIZES.map(([k, n]) => {
+    const xs = of(k), last = xs[xs.length - 1], d = xs.length > 1 ? last.v - xs[0].v : null;
+    return `<div class="stat"><div class="k">${n}</div><div class="v num">${last ? f1(last.v) : '—'}<small>cm</small></div>${d != null ? `<div class="delta num${d < -.04 ? ' down' : ''}">较首次 ${signed(d)}</div>` : ''}</div>`;
+  }).join('')}</div></div>
+  <div class="card">
+    <div class="card-head"><span class="card-title">趋势</span>
+      <div class="segmented small" data-seg="zmetric">${SIZES.map(([k, n]) => `<button class="${ui.zMetric === k ? 'on' : ''}" data-action="z-metric" data-v="${k}">${n}</button>`).join('')}</div>
+    </div>
+    ${pts.length < 2 ? `<div class="empty-chart">${name}记录两次以上后，这里会显示曲线</div>` : trendChart(pts, pts, name + '趋势', animCharts && !reducedMotion)}
+  </div>
+  <div class="section-head"><span>记录</span></div><div class="list">${zs.reverse().map(z => `<button class="row${z.date === ui.flash ? ' enter' : ''}" data-action="z-edit" data-date="${z.date}">
+    <div class="row-main"><div class="row-title">${z.date.slice(0, 4) === t.slice(0, 4) ? '' : z.date.slice(0, 4) + '年'}${md(z.date)}<span class="muted">${wd(z.date)}</span></div><div class="row-sub num">${sizeText(z)}</div></div>
+    <span class="chev">${I.chev}</span></button>`).join('')}</div>`;
+  return h;
 }
 
 /* ---------- 历史 ---------- */
@@ -1648,6 +1720,11 @@ function weekText(ws){
   else L.push('本周没有饮食记录');
   L.push(`蛋白质达标：${st.hit} 天；训练：${st.byDay.map(x => `${x.day.code}（${x.day.name}）${x.n} 次`).join('，')}`);
   if (st.w) L.push(`体重：本周平均 ${f1(st.w.avg)} kg（${st.w.n} 次称重）${st.wPrev ? `，较上周 ${signed(st.w.avg - st.wPrev.avg)} kg` : ''}`);
+  const zs = sortedSizes(), z = zs.filter(x => x.date >= ws && x.date <= we).pop();
+  if (z) L.push(`围度（${mdShort(z.date)} 量）：` + SIZES.filter(([k]) => z[k] != null).map(([k, n]) => {
+    const prev = zs.filter(x => x.date < z.date && x[k] != null).pop();
+    return `${n} ${f1(z[k])} cm${prev ? `（较上次 ${signed(z[k] - prev[k])}）` : ''}`;
+  }).join('，'));
   L.push('', '每日明细：');
   for (const r of st.rows) {
     const p = workoutProgress(r.d);
@@ -1738,7 +1815,7 @@ function importFile(file){
     const d = obj && obj.data ? obj.data : obj;
     if (!d || !Array.isArray(d.meals)) { toast('这不是饮食记录的备份文件'); return; }
     const nd = normalize(d);
-    if (!confirm(`导入会覆盖当前的全部数据。\n备份里有 ${nd.meals.length} 条饮食、${nd.weights.length} 条体重记录。确定导入吗？`)) return;
+    if (!confirm(`导入会覆盖当前的全部数据。\n备份里有 ${nd.meals.length} 条饮食、${nd.weights.length} 条体重、${nd.sizes.length} 条围度记录。确定导入吗？`)) return;
     data = nd; save(); render(); toast('已导入备份');
   };
   reader.onerror = () => toast('读取文件失败');
@@ -1840,7 +1917,7 @@ const actions = {
   'fill-kcal': () => { $('#f-kcal').value = estKcal(readForm()); updateHint(); },
   'sheet-cancel': () => closeSheet(),
   'sheet-dismiss': () => dismissSheet(),
-  'sheet-save': () => { const k = sheetCtx && sheetCtx.kind; if (k === 'weight') saveWeightSheet(); else if (k) savePlanSheet(); else sheetSave(); },
+  'sheet-save': () => { const k = sheetCtx && sheetCtx.kind; if (k === 'weight') saveWeightSheet(); else if (k === 'size') saveSizeSheet(); else if (k) savePlanSheet(); else sheetSave(); },
   'quick': b => {
     const p = data.presets.find(x => x.id === b.dataset.id); if (!p) return;
     const on = document.querySelector('#f-type .on'), type = on ? on.dataset.v : (p.type || 'lunch');
@@ -1851,6 +1928,7 @@ const actions = {
   'sheet-delete': () => {
     const ctx = sheetCtx;
     if (ctx.kind === 'weight') { deleteWeight(); return; }
+    if (ctx.kind === 'size') { deleteSize(); return; }
     if (ctx.kind) { deletePlanItem(); return; }
     if (ctx.mode === 'edit') {
       const idx = data.meals.indexOf(ctx.item), item = ctx.item;
@@ -1869,6 +1947,19 @@ const actions = {
     data.presets.push(Object.assign({id: uid()}, v)); save(); toast('已存为常用餐');
   },
   'toast-undo': () => { const f = undoFn; undoFn = null; $('#toast').classList.remove('show'); if (f) f(); },
+  'body': b => { if (ui.body === b.dataset.v) return; ui.body = b.dataset.v; render(); },
+  'z-save': () => {
+    const date = $('#z-date').value || today(), v = readSizes('z-'); if (!v) return;
+    if (date > today()) { toast('不能记录未来的日期'); return; }
+    // 同一天再记一次：只更新这次填了的项
+    const old = data.sizes.find(z => z.date === date);
+    if (old) { for (const k in v) if (v[k] != null) old[k] = v[k]; } else data.sizes.push(Object.assign({date}, v));
+    save(); if (document.activeElement) document.activeElement.blur();
+    ui.flash = date; render(); haptic();
+    toast(`已记录 ${md(date)} 的围度`);
+  },
+  'z-edit': b => { const item = data.sizes.find(z => z.date === b.dataset.date); if (item) openSizeSheet(item); },
+  'z-metric': b => { if (ui.zMetric === b.dataset.v) return; ui.zMetric = b.dataset.v; animCharts = true; render(); },
   'w-save': () => {
     const date = $('#w-date').value || today(), kg = readKg($('#w-kg')); if (kg == null) return;
     if (date > today()) { toast('不能记录未来的日期'); return; }
@@ -1896,7 +1987,7 @@ const actions = {
   'export': () => exportData(),
   'import': () => { const f = $('#import-file'); f.value = ''; f.click(); },
   'clear': () => {
-    if (!confirm('清除全部数据？饮食、体重、训练记录、训练计划和常用餐都会被删除，无法撤销。建议先导出备份。')) return;
+    if (!confirm('清除全部数据？饮食、体重、围度、训练记录、训练计划和常用餐都会被删除，无法撤销。建议先导出备份。')) return;
     data = defaults(); save(); render(); toast('已清除全部数据');
   },
   'go-backup': () => { ui.tab = 'settings'; render(); bounceTab(); const el = $('#backup'); if (el) el.scrollIntoView({behavior: 'smooth', block: 'start'}); },
